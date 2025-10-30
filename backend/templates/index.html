@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>MyBillTracker Demo</title>
+    <style>
+      body {
+        font-family: sans-serif;
+        margin: 2rem;
+        background-color: #f7f7f7;
+        color: #333;
+      }
+      h1 {
+        margin-bottom: 1rem;
+      }
+      form {
+        margin-bottom: 1rem;
+      }
+      label {
+        margin-right: 1rem;
+      }
+      .bill-card {
+        background: #fff;
+        border: 1px solid #ccc;
+        padding: 1rem;
+        margin-bottom: 0.5rem;
+        border-radius: 8px;
+        cursor: pointer;
+      }
+      .bill-card:hover {
+        background: #f0f0f0;
+      }
+      .detail {
+        background: #fff;
+        border: 1px solid #ccc;
+        padding: 1rem;
+        border-radius: 8px;
+      }
+      .stance-buttons button {
+        margin-right: 0.5rem;
+      }
+      .hidden {
+        display: none;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>MyBillTracker Demo</h1>
+    <p>
+      This simple UI fetches recent bills from Congress.gov and lets you view
+      details and record your stance.  It uses the backend API defined in
+      <code>backend/app.py</code>.
+    </p>
+    <form id="filter-form">
+      <label
+        >Congress:
+        <input id="congress" type="number" min="1" value="118" required />
+      </label>
+      <label
+        >Bill type:
+        <select id="bill-type">
+          <option value="hr">House bills (HR)</option>
+          <option value="s">Senate bills (S)</option>
+          <option value="hjres">House joint resolutions (HJRES)</option>
+          <option value="sjres">Senate joint resolutions (SJRES)</option>
+          <option value="hconres">House concurrent resolutions (HCONRES)</option>
+          <option value="sconres">Senate concurrent resolutions (SCONRES)</option>
+          <option value="hres">House resolutions (HRES)</option>
+          <option value="sres">Senate resolutions (SRES)</option>
+        </select>
+      </label>
+      <button type="submit">Load Bills</button>
+    </form>
+    <div id="bills"></div>
+    <div id="detail" class="hidden"></div>
+    <script>
+      async function loadBills(event) {
+        event.preventDefault();
+        const congress = document.getElementById("congress").value;
+        const billType = document.getElementById("bill-type").value;
+        const res = await fetch(
+          `/api/bills?congress=${congress}&bill_type=${billType}&limit=10`
+        );
+        const bills = await res.json();
+        const container = document.getElementById("bills");
+        container.innerHTML = "";
+        bills.forEach((bill) => {
+          const card = document.createElement("div");
+          card.className = "bill-card";
+          card.textContent = `${bill.bill_id}: ${bill.title}`;
+          card.addEventListener("click", () => showBillDetail(bill));
+          container.appendChild(card);
+        });
+      }
+
+      async function showBillDetail(bill) {
+        const detail = document.getElementById("detail");
+        // Fetch detail from API using the bill's components
+        const [congress, type, number] = bill.bill_id.split("-");
+        const res = await fetch(
+          `/api/bills/${congress}/${type}/${number}`
+        );
+        const data = await res.json();
+        // Fetch stance counts
+        const countsRes = await fetch(`/api/bills/${bill.bill_id}/stances`);
+        const counts = await countsRes.json();
+        detail.className = "detail";
+        detail.innerHTML = `
+          <h2>${data.title}</h2>
+          <p><strong>Bill ID:</strong> ${data.bill_id}</p>
+          <p><strong>Introduced:</strong> ${data.introduced_date || "N/A"}</p>
+          <p><strong>Sponsor:</strong> ${data.sponsor?.name || "Unknown"}</p>
+          <p><strong>Latest action:</strong> ${data.latest_action?.text || ""} (${data.latest_action?.actionDate || ""})</p>
+          <div><strong>Summary:</strong><br />${data.summary || "No summary available."}</div>
+          <div class="stance-buttons">
+            <button onclick="postStance('${bill.bill_id}', 'support')">Support</button>
+            <button onclick="postStance('${bill.bill_id}', 'oppose')">Oppose</button>
+          </div>
+          <div id="stance-counts">Support: ${counts.support}, Oppose: ${counts.oppose}</div>
+        `;
+      }
+
+      async function postStance(billId, stance) {
+        const userId = localStorage.getItem("billtrack_user_id") ||
+          `anon-${Math.random().toString(36).substring(2, 10)}`;
+        localStorage.setItem("billtrack_user_id", userId);
+        const res = await fetch(`/api/stances`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ user_id: userId, bill_id: billId, stance }),
+        });
+        const result = await res.json();
+        if (result.status === "ok") {
+          // Refresh counts
+          const countsRes = await fetch(`/api/bills/${billId}/stances`);
+          const counts = await countsRes.json();
+          document.getElementById("stance-counts").textContent = `Support: ${counts.support}, Oppose: ${counts.oppose}`;
+        } else {
+          alert(result.error || "Error saving stance");
+        }
+      }
+
+      // Load bills when the page first loads
+      document.getElementById("filter-form").addEventListener("submit", loadBills);
+      // Trigger initial load
+      loadBills(new Event("submit"));
+    </script>
+  </body>
+</html>
